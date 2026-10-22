@@ -6,6 +6,7 @@ from .coreai import torch2coreai
 from .coreml import torch2coreml
 from .deepx import onnx2deepx
 from .engine import onnx2engine, torch2onnx
+from .ixrt import onnx2ixrt
 from .executorch import torch2executorch
 from .imx import torch2imx
 from .mnn import onnx2mnn
@@ -16,15 +17,17 @@ from .qnn import onnx2qnn
 from .rknn import onnx2rknn
 from .tensorflow import keras2pb, onnx2saved_model, tflite2edgetpu
 from .torchscript import torch2torchscript
-from .wedetect import export_wedetect_engine, export_wedetect_onnx
+from .wedetect import export_wedetect_engine, export_wedetect_ixrt, export_wedetect_onnx
 
 __all__ = [
     "export_wedetect_engine",
+    "export_wedetect_ixrt",
     "export_wedetect_onnx",
     "keras2pb",
     "onnx2ascend",
     "onnx2deepx",
     "onnx2engine",
+    "onnx2ixrt",
     "onnx2mnn",
     "onnx2qnn",
     "onnx2rknn",

@@ -9,6 +9,7 @@ TorchScript             | `torchscript`             | yolo26n.torchscript
 ONNX                    | `onnx`                    | yolo26n.onnx
 OpenVINO                | `openvino`                | yolo26n_openvino_model/
 TensorRT                | `engine`                  | yolo26n.engine
+Iluvatar IxRT           | `ixrt`                    | yolo26n.so
 CoreML                  | `coreml`                  | yolo26n.mlpackage
 TensorFlow SavedModel   | `saved_model`             | yolo26n_saved_model/
 TensorFlow GraphDef     | `pb`                      | yolo26n.pb
@@ -46,6 +47,7 @@ Inference:
                          yolo26n.onnx               # ONNX Runtime or OpenCV DNN with dnn=True
                          yolo26n_openvino_model     # OpenVINO
                          yolo26n.engine             # TensorRT
+                         yolo26n.so                 # Iluvatar CoreX IxRT (智铠100)
                          yolo26n.mlpackage          # CoreML (macOS-only)
                          yolo26n_saved_model        # TensorFlow SavedModel
                          yolo26n.pb                 # TensorFlow GraphDef
@@ -204,6 +206,24 @@ def export_formats():
                 "workspace",
                 "nms",
                 "fraction",
+                "builder_optimization_level",
+            ],
+            "base",
+        ],
+        [
+            "Iluvatar IxRT",
+            "ixrt",
+            ".so",
+            False,
+            True,
+            [
+                "batch",
+                "dynamic",
+                "quantize",
+                "opset",
+                "simplify",
+                "workspace",
+                "nms",
                 "builder_optimization_level",
             ],
             "base",
@@ -434,7 +454,7 @@ EXPORT_ENVS = {
 
 # Export precision support per format. Unset/32 requests are FP32 except for formats listed in FP32_UNSUPPORTED_FORMATS.
 FP16_FORMATS = frozenset(
-    {"torchscript", "onnx", "openvino", "engine", "coreml", "mnn", "ncnn", "rknn", "ascend", "coreai"}
+    {"torchscript", "onnx", "openvino", "engine", "ixrt", "coreml", "mnn", "ncnn", "rknn", "ascend", "coreai"}
 )
 INT8_FORMATS = frozenset(
     {
@@ -558,6 +578,7 @@ class Exporter:
         export_ncnn: Export model to NCNN format.
         export_coreml: Export model to CoreML format.
         export_engine: Export model to TensorRT format.
+        export_ixrt: Export model to an Iluvatar CoreX IxRT plan.
         export_saved_model: Export model to TensorFlow SavedModel format.
         export_pb: Export model to TensorFlow GraphDef format.
         export_edgetpu: Export model to Edge TPU format.
@@ -603,6 +624,8 @@ class Exporter:
         fmt = self.args.format.lower()  # to lowercase
         if fmt in {"tensorrt", "trt"}:  # 'engine' aliases
             fmt = "engine"
+        if fmt in {"corex", "iluvatar"}:  # Iluvatar CoreX IxRT aliases
+            fmt = "ixrt"
         if fmt in {"mlmodel", "mlpackage", "mlprogram", "apple", "ios", "coreml"}:  # 'coreml' aliases
             fmt = "coreml"
         if fmt in {"huawei", "cann", "om"}:  # 'ascend' aliases
@@ -629,8 +652,9 @@ class Exporter:
 
         # Device
         self.dla = None
-        if fmt == "engine" and self.args.device is None:
-            LOGGER.warning("TensorRT requires GPU export, automatically assigning device=0")
+        if fmt in {"engine", "ixrt"} and self.args.device is None:
+            name = "IxRT" if fmt == "ixrt" else "TensorRT"
+            LOGGER.warning(f"{name} requires GPU export, automatically assigning device=0")
             self.args.device = "0"
         if fmt == "engine" and "dla" in str(self.args.device):  # convert int/list to str first
             device_str = str(self.args.device)
@@ -836,7 +860,7 @@ class Exporter:
                 assert model.task != "classify" and not isinstance(model.model[-1], _DETR_DECODERS), (
                     "'dynamic=True' is not supported for CoreML classification or RT-DETR/D-FINE models."
                 )
-        if (fmt in {"engine", "coreml"} or self.args.nms) and self.args.dynamic and self.args.batch == 1:
+        if (fmt in {"engine", "ixrt", "coreml"} or self.args.nms) and self.args.dynamic and self.args.batch == 1:
             LOGGER.warning("'dynamic=True' export requires a maximum batch size, e.g. 'batch=16'.")
         if fmt == "edgetpu":
             if not LINUX or ARM64:
@@ -858,12 +882,17 @@ class Exporter:
             )
             self.args.quantize = 8  # the graph carries Q/DQ nodes whether or not INT8 was requested
 
-        # WeDetect dual-tower dynamic open-vocabulary ONNX / TensorRT / TorchScript export
-        if isinstance(model, WeDetectModel) and fmt in {"onnx", "engine", "torchscript"}:
+        # WeDetect dual-tower dynamic open-vocabulary ONNX / TensorRT / IxRT / TorchScript export
+        if isinstance(model, WeDetectModel) and fmt in {"onnx", "engine", "ixrt", "torchscript"}:
             export_mode = str(getattr(self.args, "export_mode", None) or "dual").lower()
             if fmt == "engine" and export_mode != "dual":
                 raise ValueError(
                     "WeDetect TensorRT export only supports export_mode='dual' "
+                    f"(got '{export_mode}'). Use format='onnx' for whole graphs."
+                )
+            if fmt == "ixrt" and export_mode != "dual":
+                raise ValueError(
+                    "WeDetect IxRT export only supports export_mode='dual' "
                     f"(got '{export_mode}'). Use format='onnx' for whole graphs."
                 )
             if fmt == "torchscript" and export_mode != "dual":
@@ -884,6 +913,8 @@ class Exporter:
                 self.run_callbacks("on_export_start")
                 if fmt == "engine":
                     f = self.export_wedetect_engine()
+                elif fmt == "ixrt":
+                    f = self.export_wedetect_ixrt()
                 elif fmt == "torchscript":
                     f = self.export_wedetect_torchscript()
                 else:
@@ -1044,12 +1075,18 @@ class Exporter:
             )
             imgsz = self.imgsz[0] if square else str(self.imgsz)[1:-1].replace(" ", "")
             q = "quantize=16" if self.args.quantize == 16 else ""  # FP16 inference flag for the val/predict hint
-            inference_commands = (
-                f"\nPredict:         yolo predict task={model.task} model={f} imgsz={imgsz} {q}"
-                f"\nValidate:        yolo val task={model.task} model={f} imgsz={imgsz} data={data} {q} {s}"
-                if fmt in AutoBackend._BACKEND_MAP
-                else ""
-            )
+            if fmt == "ixrt":
+                inference_commands = (
+                    f"\nPlan:            ixrtexec --load_engine {f}"
+                    f"\nMetadata:        {Path(f).with_suffix('.json')}"
+                )
+            else:
+                inference_commands = (
+                    f"\nPredict:         yolo predict task={model.task} model={f} imgsz={imgsz} {q}"
+                    f"\nValidate:        yolo val task={model.task} model={f} imgsz={imgsz} data={data} {q} {s}"
+                    if fmt in AutoBackend._BACKEND_MAP
+                    else ""
+                )
             LOGGER.info(
                 f"\nExport complete ({time.time() - t:.1f}s)"
                 f"\nResults saved to {colorstr('bold', Path(f).resolve())}"
@@ -1364,6 +1401,48 @@ class Exporter:
         return paths[0]
 
     @try_export
+    def export_wedetect_ixrt(self, prefix=colorstr("WeDetect IxRT:")):
+        """Export WeDetect dual ONNX towers then compile each to an Iluvatar IxRT plan."""
+        requirements = ["onnx>=1.12.0,<2.0.0"]
+        if self.args.simplify:
+            ort = "onnxruntime-gpu" if "cuda" in self.device.type else "onnxruntime"
+            requirements += [(ort, "onnxruntime", "onnxruntime-gpu", "onnxruntime-qnn"), "onnxslim>=0.1.82"]
+        check_requirements(requirements)
+        import onnx
+
+        from ultralytics.utils.export.engine import best_onnx_opset
+        from ultralytics.utils.export.wedetect import export_wedetect_ixrt
+
+        if self.args.quantize == 8:
+            raise ValueError("WeDetect IxRT INT8 export is not supported; use quantize=16 (FP16) or omit for FP32.")
+        if self.args.nms:
+            raise ValueError(
+                "WeDetect IxRT export keeps bboxes/scores for host NMS. "
+                "Do not pass nms=True; IxRT plans do not bake EfficientNMS_TRT."
+            )
+        if self.args.opset and int(self.args.opset) > 17:
+            LOGGER.warning(f"{prefix} IxRT ONNX parser is validated at opset<=17, setting opset=17.")
+        opset = self.args.opset or best_onnx_opset(onnx)
+        opset = min(max(int(opset), 17), 17)
+        imgsz = self.imgsz[0] if self.imgsz[0] == self.imgsz[1] else tuple(self.imgsz)
+        paths = export_wedetect_ixrt(
+            self.model,
+            self.file,
+            imgsz=imgsz,
+            opset=opset,
+            simplify=bool(self.args.simplify),
+            device=self.device,
+            workspace=self.args.workspace,
+            quantize=self.args.quantize,
+            builder_optimization_level=self.args.builder_optimization_level,
+            max_classes=int(self.args.max_classes),
+            verbose=bool(self.args.verbose),
+            prefix=prefix,
+        )
+        LOGGER.info(f"{prefix} exported {len(paths)} file(s): {', '.join(paths)}")
+        return paths[0]
+
+    @try_export
     def export_openvino(self, prefix=colorstr("OpenVINO:")):
         """Export YOLO model to OpenVINO format."""
         from ultralytics.utils.export.openvino import torch2openvino
@@ -1577,6 +1656,33 @@ class Exporter:
         )
 
         return f
+
+    @try_export
+    def export_ixrt(self, prefix=colorstr("IxRT:")):  # noqa: B008
+        """Export a YOLO model to an Iluvatar CoreX IxRT plan (``.so``) for 智铠100."""
+        assert self.im.device.type != "cpu", "export running on CPU but must be on GPU, i.e. use 'device=0'"
+        if self.args.quantize == 8:
+            raise ValueError("IxRT export supports quantize=16 (FP16) or FP32, not INT8.")
+        if self.args.opset and int(self.args.opset) > 17:
+            LOGGER.warning(f"{prefix} IxRT ONNX parser is validated at opset<=17, setting opset=17.")
+        self.args.opset = min(self.args.opset or 17, 17)
+        f_onnx = self.export_onnx()  # build ONNX before the IxRT child process
+        from ultralytics.utils.export.ixrt import onnx2ixrt
+
+        assert Path(f_onnx).exists(), f"failed to export ONNX file: {f_onnx}"
+        f = self.file.with_suffix(".so")
+        return onnx2ixrt(
+            f_onnx,
+            f,
+            workspace=self.args.workspace,
+            quantize=self.args.quantize,
+            dynamic=self.args.dynamic,
+            shape=tuple(self.im.shape),
+            metadata=self.metadata,
+            verbose=self.args.verbose,
+            prefix=prefix,
+            builder_optimization_level=self.args.builder_optimization_level,
+        )
 
     @try_export
     def export_saved_model(self, prefix=colorstr("TensorFlow SavedModel:")):  # noqa: B008

@@ -575,6 +575,7 @@ nav:
       - Gradio: integrations/gradio.md
       - Hailo: integrations/hailo.md
       - Huawei Ascend: integrations/ascend.md
+      - Iluvatar IxRT: integrations/ixrt.md
       - IBM Watsonx: integrations/ibm-watsonx.md
       - JupyterLab: integrations/jupyterlab.md
       - Kaggle: integrations/kaggle.md
@@ -873,6 +874,7 @@ nav:
               - engine: reference/utils/export/engine.md
               - executorch: reference/utils/export/executorch.md
               - imx: reference/utils/export/imx.md
+              - ixrt: reference/utils/export/ixrt.md
               - litert: reference/utils/export/litert.md
               - mnn: reference/utils/export/mnn.md
               - ncnn: reference/utils/export/ncnn.md

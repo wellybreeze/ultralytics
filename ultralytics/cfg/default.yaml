@@ -108,16 +108,16 @@ show_boxes: True # (bool) draw bounding boxes on images
 line_width: # (int, optional) line width of boxes; auto-scales with image size if not set
 
 # Export settings ------------------------------------------------------------------------------------------------------
-format: torchscript # (str) target format, e.g. torchscript|onnx|openvino|engine|coreml|saved_model|pb|edgetpu|paddle|mnn|ncnn|imx|rknn|executorch|axelera|deepx|qnn|litert|hailo|ascend
+format: torchscript # (str) target format, e.g. torchscript|onnx|openvino|engine|ixrt|coreml|saved_model|pb|edgetpu|paddle|mnn|ncnn|imx|rknn|executorch|axelera|deepx|qnn|litert|hailo|ascend
 keras: False # (bool) TF SavedModel only (format=saved_model); enable Keras layers during export
 optimize: False # (bool) DEEPX only; higher compiler optimization (slower compile, faster inference)
-dynamic: False # (bool) dynamic shapes for torchscript, onnx, openvino, engine, coreml; enable variable image sizes
+dynamic: False # (bool) dynamic shapes for torchscript, onnx, openvino, engine, ixrt, coreml; enable variable image sizes
 simplify: True # (bool) supported ONNX-based exports (see export table); simplify intermediate ONNX graph
 opset: # (int, optional) supported ONNX-based exports (see export table); intermediate ONNX opset version
-workspace: # (float, optional) engine (TensorRT) only; workspace size in GiB, e.g. 4
-builder_optimization_level: # (int, optional) engine (TensorRT) only; 0-5, same as trtexec --builderOptimizationLevel (default 3); higher = slower build, often faster engine
+workspace: # (float, optional) TensorRT engine and Iluvatar IxRT; workspace size in GiB. IxRT defaults to 8 when unset
+builder_optimization_level: # (int, optional) TensorRT 0-5 (trtexec --builderOptimizationLevel, default 3). IxRT accepts 0-3; 4 and 5 are ignored
 export_mode: dual # (str) WeDetect ONNX layout: dual (vision+language) or whole (fused); tokenizer stays in Python
-max_classes: 80 # (int) WeDetect dual TensorRT class-count ceiling (txt_feats profile / EfficientNMS pad); prompts may change
+max_classes: 80 # (int) WeDetect dual TensorRT/IxRT class-count ceiling (txt_feats profile); prompts may change
 
 # Hyperparameters ------------------------------------------------------------------------------------------------------
 lr0: 0.01 # (float) initial learning rate (SGD=1e-2, Adam/AdamW=1e-3)

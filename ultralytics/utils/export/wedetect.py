@@ -13,6 +13,10 @@ are dynamic axes so exported models support custom open-vocabulary prompts.
 TensorRT (dual only) builds ``*_vision.engine`` + ``*_language.engine`` with per-input
 optimization profiles (image / txt_feats / tokens) — do not use generic ``onnx2engine``
 dynamic profiles, which assume every input is an image tensor.
+
+Iluvatar IxRT (dual only) builds ``*_vision.so`` + ``*_language.so`` with the same profiles.
+The plan is a raw ``trxi`` blob for ``ixrtexec`` / IxStream. ``builder_optimization_level`` above 3 is ignored
+on CoreX IxRT 1.1.
 """
 
 from __future__ import annotations
@@ -938,6 +942,118 @@ def export_wedetect_engine(
         engines.append(str(eng))
     LOGGER.info(f"{prefix} exported {len(engines)} engine(s): {', '.join(engines)}")
     return engines
+
+
+def export_wedetect_ixrt(
+    model,
+    file: Path | str,
+    imgsz: int | tuple[int, int] = 640,
+    *,
+    opset: int = 17,
+    simplify: bool = False,
+    device: str | torch.device = "cuda:0",
+    workspace: float | None = None,
+    quantize: int | str | None = None,
+    builder_optimization_level: int | None = None,
+    max_classes: int = 80,
+    opt_classes: int = 8,
+    max_seq_len: int = 77,
+    opt_seq_len: int = 16,
+    verbose: bool = False,
+    prefix: str = "",
+) -> list[str]:
+    """Export WeDetect dual ONNX towers and compile each to an Iluvatar IxRT ``.so``.
+
+    Profiles match the ktwstream WeDetect exporter: vision ``image`` is static, ``txt_feats`` is dynamic over the
+    class count, and the language tower accepts 1 to ``max_seq_len`` tokens. NMS stays on the host.
+
+    Args:
+        model: ``WeDetectModel`` instance.
+        file: Source model path (stem used for output names).
+        imgsz: Square size or ``(h, w)``.
+        opset / simplify / device: Passed through to ONNX export.
+        workspace: IxRT workspace in GiB. ``None`` uses 8.
+        quantize: ``16`` for FP16. INT8 is not supported.
+        builder_optimization_level: Forwarded to IxRT. Levels above 3 are ignored on CoreX IxRT 1.1.
+        max_classes / opt_classes: Dynamic ``num_classes`` profile bounds.
+        max_seq_len / opt_seq_len: Dynamic token-length bounds. The minimum length is 1.
+        verbose: Verbose IxRT builder logs.
+        prefix: Log prefix.
+
+    Returns:
+        (list[str]): ``[vision.so, language.so]``.
+    """
+    from ultralytics.utils.export.ixrt import onnx2ixrt
+
+    if quantize == 8:
+        raise ValueError("WeDetect IxRT INT8 export is not supported; use quantize=16 (FP16) or omit for FP32.")
+
+    prefix = prefix or colorstr("WeDetect IxRT:")
+    onnx_paths = export_wedetect_onnx(
+        model,
+        file,
+        imgsz=imgsz,
+        export_mode="dual",
+        opset=opset,
+        simplify=simplify,
+        device=device,
+        prefix=colorstr("WeDetect ONNX:"),
+    )
+    if len(onnx_paths) < 2:
+        raise RuntimeError("WeDetect IxRT export requires dual ONNX (vision + language)")
+
+    h, w = (imgsz, imgsz) if isinstance(imgsz, int) else imgsz
+    embed = int(getattr(model.model[-1].cv3[0][-1], "out_channels", 768))
+    k_min, k_opt, k_max = 1, max(1, int(opt_classes)), max(int(opt_classes), int(max_classes))
+    s_min, s_opt, s_max = 1, max(1, int(opt_seq_len)), max(int(opt_seq_len), int(max_seq_len))
+    meta = {
+        "task": "detect",
+        "export_mode": "dual",
+        "format": "ixrt",
+        "imgsz": f"{h},{w}",
+        "embed_dim": str(embed),
+        "text_model": getattr(model, "text_model_variant", "xlm-roberta:base"),
+        "max_classes": str(int(max_classes)),
+        "end2end": "False",
+        "nms": "False",
+    }
+    vision_onnx, language_onnx = Path(onnx_paths[0]), Path(onnx_paths[1])
+    plans = []
+    specs = (
+        (
+            vision_onnx,
+            "vision",
+            {
+                "image": ((1, 3, h, w), (1, 3, h, w), (1, 3, h, w)),
+                "txt_feats": ((1, k_min, embed), (1, k_opt, embed), (1, k_max, embed)),
+            },
+        ),
+        (
+            language_onnx,
+            "language",
+            {
+                "input_ids": ((k_min, s_min), (k_opt, s_opt), (k_max, s_max)),
+                "attention_mask": ((k_min, s_min), (k_opt, s_opt), (k_max, s_max)),
+            },
+        ),
+    )
+    for onnx_path, tower, profiles in specs:
+        plan = onnx_path.with_suffix(".so")
+        LOGGER.info(f"{prefix} building {tower} plan {onnx_path.name} -> {plan.name}")
+        onnx2ixrt(
+            onnx_path,
+            plan,
+            workspace=workspace,
+            quantize=quantize,
+            metadata={**meta, "tower": tower},
+            verbose=verbose,
+            prefix=prefix,
+            builder_optimization_level=builder_optimization_level,
+            profiles=profiles,
+        )
+        plans.append(str(plan))
+    LOGGER.info(f"{prefix} exported {len(plans)} plan(s): {', '.join(plans)}")
+    return plans
 
 
 def export_wedetect_torchscript(

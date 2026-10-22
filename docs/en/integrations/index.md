@@ -83,6 +83,8 @@ Welcome to the Ultralytics Integrations page! This page provides an overview of 
 
 - [Huawei Ascend](ascend.md): Compile Ultralytics YOLO models to the Huawei Ascend `.om` offline format with the CANN ATC compiler for FP16 inference on Atlas and OrangePi AIPro devices.
 
+- [Iluvatar IxRT](ixrt.md): 天数智芯 CoreX IxRT，把 YOLO ONNX 编译成智铠 100 可加载的 `.so` 计划文件。接口对齐 TensorRT 导出，运行时使用 IxRT 而不是 NVIDIA TensorRT。
+
 - [Luxonis](luxonis.md): Convert Ultralytics YOLO models with Luxonis Hub or local Luxonis tooling and run them on-device on Luxonis OAK `RVC2` and `RVC4` cameras.
 
 - [MNN](mnn.md): Developed by [Alibaba](https://www.alibabagroup.com/), MNN is a highly efficient and lightweight deep learning framework. It supports inference and training of deep learning models and has industry-leading performance for inference and training on-device.

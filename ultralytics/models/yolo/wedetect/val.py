@@ -14,6 +14,12 @@ from ultralytics.nn.tasks import WeDetectUniModel
 from ultralytics.utils import LOGGER, YAML, colorstr, nms
 from ultralytics.utils.torch_utils import select_device, unwrap_model
 
+# Equal share. On mixed_customer-1280-2026-11-24 the dataset-weighted series
+# (0.75 LVIS + 0.25 customer) moved by 0.052 in mAP50 and 0.047 in mAP50-95, so
+# 0.1/0.9 left mAP50 with ~11% of the best.pt signal. 0.5/0.5 matches those ranges.
+FITNESS_MAP50_WEIGHT = 0.5
+FITNESS_MAP50_95_WEIGHT = 0.5
+
 
 def mixed_val_yaml_paths(data_arg) -> list[str]:
     """Return ``val.yolo_data`` paths from a mixed WeDetect yaml or dict.
@@ -149,6 +155,26 @@ class WeDetectValidator(DetectionValidator):
         """Initialize WeDetect validator; always keep per-class scores on the same box."""
         super().__init__(dataloader, save_dir, args, _callbacks)
         self.args.multi_label = True
+
+    @staticmethod
+    def _blend_fitness(stats: dict) -> dict:
+        """Set fitness to 0.5 * mAP50 + 0.5 * mAP50-95 when both box metrics are present."""
+        map50 = stats.get("metrics/mAP50(B)")
+        map5095 = stats.get("metrics/mAP50-95(B)")
+        if map50 is not None and map5095 is not None:
+            stats["fitness"] = FITNESS_MAP50_WEIGHT * float(map50) + FITNESS_MAP50_95_WEIGHT * float(map5095)
+        return stats
+
+    def get_stats(self) -> dict:
+        """Box metrics, with fitness = 0.5 * mAP50 + 0.5 * mAP50-95.
+
+        ``best.pt`` and early stopping read this fitness.
+        """
+        return self._blend_fitness(super().get_stats())
+
+    def eval_json(self, stats: dict) -> dict:
+        """Keep the mAP50 / mAP50-95 blend after COCO or LVIS JSON metrics replace fitness."""
+        return self._blend_fitness(super().eval_json(stats))
 
     def postprocess(self, preds: torch.Tensor) -> list[dict[str, torch.Tensor]]:
         """NMS with ``multi_label=True`` for train-val and standalone ``model.val()``.

@@ -1310,7 +1310,7 @@ class Exporter:
         from ultralytics.utils.export.engine import best_onnx_opset
         from ultralytics.utils.export.wedetect import export_wedetect_onnx
 
-        opset = self.args.opset or best_onnx_opset(onnx, cuda="cuda" in self.device.type)
+        opset = self.args.opset or best_onnx_opset(onnx)
         opset = max(int(opset), 17)  # align with original WeDetect deploy default
         export_mode = str(getattr(self.args, "export_mode", None) or "dual").lower()
         imgsz = self.imgsz[0] if self.imgsz[0] == self.imgsz[1] else tuple(self.imgsz)
@@ -1375,7 +1375,7 @@ class Exporter:
             raise ValueError(
                 "WeDetect dual TensorRT INT8 export is not supported; use quantize=16 (FP16) or omit for FP32."
             )
-        opset = self.args.opset or best_onnx_opset(onnx, cuda="cuda" in self.device.type)
+        opset = self.args.opset or best_onnx_opset(onnx)
         opset = max(int(opset), 17)
         imgsz = self.imgsz[0] if self.imgsz[0] == self.imgsz[1] else tuple(self.imgsz)
         max_classes = int(self.args.max_classes)

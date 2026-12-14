@@ -228,6 +228,44 @@ def _dummy_tokens(text_encoder, num_classes: int = 8):
     return encoded["input_ids"], encoded["attention_mask"]
 
 
+def _onnx_external_locations(path: str) -> set[str]:
+    """Return external-data filenames referenced by an ONNX file, without loading the weights."""
+    import onnx
+
+    model = onnx.load(path, load_external_data=False)
+    locations = set()
+    for tensor in model.graph.initializer:
+        if tensor.data_location == onnx.TensorProto.EXTERNAL:
+            for entry in tensor.external_data:
+                if entry.key == "location":
+                    locations.add(entry.value)
+    return locations
+
+
+def _save_onnx(model_onnx, path: str, old_locations: set[str]) -> None:
+    """Save an ONNX model, spilling weights over the 2GiB protobuf limit into one sidecar file."""
+    import onnx
+
+    path = Path(path)
+    nbytes = sum(len(tensor.raw_data) for tensor in model_onnx.graph.initializer)
+    data_name = None
+    if nbytes >= (2 << 30) - (64 << 20):
+        data_name = f"{path.name}.data"
+        onnx.save_model(
+            model_onnx,
+            path,
+            save_as_external_data=True,
+            all_tensors_to_one_file=True,
+            location=data_name,
+            size_threshold=1024,
+        )
+    else:
+        onnx.save(model_onnx, path)
+    for loc in old_locations:
+        if loc != data_name:
+            (path.parent / loc).unlink(missing_ok=True)
+
+
 def export_wedetect_onnx(
     model,
     file: Path | str,
@@ -352,6 +390,7 @@ def export_wedetect_onnx(
         "stride": str(int(max(int(s) for s in vision.stride.tolist()))),
     }
     for path in exported:
+        old_locations = _onnx_external_locations(path)
         model_onnx = onnx.load(path)
         if simplify:
             try:
@@ -366,7 +405,7 @@ def export_wedetect_onnx(
             prop.key, prop.value = k, str(v)
         if getattr(model_onnx, "ir_version", 0) > 10:
             model_onnx.ir_version = 10
-        onnx.save(model_onnx, path)
+        _save_onnx(model_onnx, path, old_locations)
 
     if nms:
         # ORT-native NMS on vision (dual) or whole graph — not EfficientNMS_TRT
@@ -680,7 +719,8 @@ def wedetect_onnx2engine(
         workspace: TensorRT workspace size in GiB.
         quantize: ``16`` for FP16, ``None``/``32`` for FP32. INT8 is not supported.
         builder_optimization_level: TensorRT builder optimization level ``[0, 5]``; ``None`` = default.
-        metadata: Optional metadata dict embedded in the engine file.
+        metadata: Optional metadata dict written to a ``.json`` sidecar. The engine file itself is a raw plan so
+            ``trtexec --loadEngine`` can deserialize it.
         verbose: Verbose TensorRT builder logs.
         prefix: Log prefix.
 
@@ -802,11 +842,10 @@ def wedetect_onnx2engine(
     meta.setdefault("task", "detect")
     meta.setdefault("tower", tower)
     meta.setdefault("max_classes", str(int(max_classes)))
+    # Raw plan: a length-prefixed JSON header makes trtexec reject the file.
     with open(output_file, "wb") as t:
-        meta_json = json.dumps(meta)
-        t.write(len(meta_json).to_bytes(4, byteorder="little", signed=True))
-        t.write(meta_json.encode())
         t.write(engine)
+    output_file.with_suffix(".json").write_text(json.dumps(meta, ensure_ascii=False) + "\n")
     LOGGER.info(f"{prefix} saved {output_file}")
     return str(output_file)
 

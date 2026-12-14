@@ -94,13 +94,17 @@ def _read_onnx_metadata(path: Path) -> dict:
 
 
 def _read_engine_metadata(path: Path) -> dict | None:
-    """Read JSON metadata prefix from a TensorRT engine file, if present."""
-    try:
-        with open(path, "rb") as f:
-            meta_len = int.from_bytes(f.read(4), byteorder="little")
-            return json.loads(f.read(meta_len).decode("utf-8"))
-    except Exception:
-        return None
+    """Read WeDetect engine metadata from a JSON header or a ``.json`` sidecar."""
+    offset, meta = BaseBackend.engine_header(path)
+    if offset and meta:
+        return meta
+    sidecar = Path(path).with_suffix(".json")
+    if sidecar.is_file():
+        try:
+            return json.loads(sidecar.read_text())
+        except Exception:
+            return None
+    return None
 
 
 def _normalize_wedetect_metadata(meta: dict | None) -> dict:
@@ -183,13 +187,15 @@ class _TRTTower:
 
         self.device = device if device.type == "cuda" else torch.device("cuda:0")
         logger = trt.Logger(trt.Logger.INFO)
+        offset, _ = BaseBackend.engine_header(weight)
         with open(weight, "rb") as f, trt.Runtime(logger) as runtime:
-            try:
-                meta_len = int.from_bytes(f.read(4), byteorder="little")
-                f.read(meta_len)  # skip metadata; DualBackend reads it separately
-            except Exception:
-                f.seek(0)
+            f.seek(offset)  # skip a JSON header when present; raw plans start at 0 for trtexec
             engine = runtime.deserialize_cuda_engine(f.read())
+        if engine is None:
+            raise RuntimeError(
+                f"Failed to deserialize {weight} with TensorRT {trt.__version__}. "
+                "Rebuild the engine with this TensorRT; plans are not compatible across versions."
+            )
         self.engine = engine
         self.context = engine.create_execution_context()
         self.is_trt10 = not hasattr(engine, "num_bindings")

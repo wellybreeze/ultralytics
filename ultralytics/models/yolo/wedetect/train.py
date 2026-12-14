@@ -79,7 +79,7 @@ class WeDetectTrainer(DetectionTrainer):
         self.validation_data = None  # path -> data dict for mixed multi-val
         self.validation_sets = None  # list[(val_img_path, data_dict)]; keeps duplicate paths
         self._val_fitness_weights_cfg = None  # optional list from mixed yaml
-        self._val_fitness_dynamic = False  # epoch 2+ reweight by prior val mAP50-95
+        self._val_fitness_dynamic = False  # epoch 2+ reweight by prior val fitness (0.5*mAP50 + 0.5*mAP50-95)
         self._val_fitness_lvis_target_mult = 2.0
         self._val_fitness_dynamic_ema = 0.5
         self._val_fitness_weight_clip = (0.5, 20.0)
@@ -488,7 +488,7 @@ class WeDetectTrainer(DetectionTrainer):
         LOGGER.info(
             f"{colorstr('WeDetect:')} mixed data config with {len(data['train'])} YOLO "
             f"+ {len(final_data['train']) - len(data['train'])} grounding train subsets, "
-            f"{n_val} val set(s) (fitness weights={[f'{x:.3f}' for x in w]}{dyn})"
+            f"{n_val} val set(s) (fitness=0.5*mAP50+0.5*mAP50-95, set weights={[f'{x:.3f}' for x in w]}{dyn})"
         )
         # Pseudo-label hook runs in get_dataset() after this returns
         return final_data
@@ -524,7 +524,7 @@ class WeDetectTrainer(DetectionTrainer):
         """Return weights for combined val fitness (normalized to sum=1).
 
         When ``val_fitness_dynamic`` is enabled, epoch 1 uses static yaml weights; later
-        epochs use weights derived from the previous validation mAP50-95 per subset.
+        epochs use weights derived from the previous per-subset fitness (0.5*mAP50 + 0.5*mAP50-95).
         """
         if n <= 0:
             return []
@@ -534,7 +534,7 @@ class WeDetectTrainer(DetectionTrainer):
         return self._static_val_fitness_weights(n)
 
     def _update_dynamic_val_fitness_weights(self, fitnesses: list[float], val_vdata: list[dict]) -> None:
-        """Recompute per-subset weights from mAP50-95 gaps to a shared target (LVIS target = mult × avg)."""
+        """Recompute per-subset weights from fitness gaps to a shared target (LVIS target = mult × avg)."""
         n = len(fitnesses)
         if n == 0 or not getattr(self, "_val_fitness_dynamic", False):
             return

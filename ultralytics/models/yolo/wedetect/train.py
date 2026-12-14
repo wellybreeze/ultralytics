@@ -79,7 +79,7 @@ class WeDetectTrainer(DetectionTrainer):
         self.validation_data = None  # path -> data dict for mixed multi-val
         self.validation_sets = None  # list[(val_img_path, data_dict)]; keeps duplicate paths
         self._val_fitness_weights_cfg = None  # optional list from mixed yaml
-        self._val_fitness_dynamic = False  # epoch 2+ reweight by prior val fitness (0.5*mAP50 + 0.5*mAP50-95)
+        self._val_fitness_dynamic = False  # epoch 2+ reweight by prior val fitness (see fitness_map_weights)
         self._val_fitness_lvis_target_mult = 2.0
         self._val_fitness_dynamic_ema = 0.5
         self._val_fitness_weight_clip = (0.5, 20.0)
@@ -482,13 +482,18 @@ class WeDetectTrainer(DetectionTrainer):
             if use_neg:
                 d["use_neg_queue"] = True
             self.training_data[d["train"]] = d
+        if data_yaml.get("fitness_map_weights") is not None:
+            self.args.fitness_map_weights = data_yaml["fitness_map_weights"]
+        from ultralytics.models.yolo.wedetect.val import fitness_map_weights
+
+        w50, w95 = fitness_map_weights(getattr(self.args, "fitness_map_weights", None))
         n_val = len(self.validation_sets or self.validation_data or {})
         w = self._val_fitness_weights(n_val)
         dyn = f", dynamic={'on' if self._val_fitness_dynamic else 'off'}" if n_val > 1 else ""
         LOGGER.info(
             f"{colorstr('WeDetect:')} mixed data config with {len(data['train'])} YOLO "
             f"+ {len(final_data['train']) - len(data['train'])} grounding train subsets, "
-            f"{n_val} val set(s) (fitness=0.5*mAP50+0.5*mAP50-95, set weights={[f'{x:.3f}' for x in w]}{dyn})"
+            f"{n_val} val set(s) (fitness={w50:.3f}*mAP50+{w95:.3f}*mAP50-95, set weights={[f'{x:.3f}' for x in w]}{dyn})"
         )
         # Pseudo-label hook runs in get_dataset() after this returns
         return final_data
@@ -524,7 +529,7 @@ class WeDetectTrainer(DetectionTrainer):
         """Return weights for combined val fitness (normalized to sum=1).
 
         When ``val_fitness_dynamic`` is enabled, epoch 1 uses static yaml weights; later
-        epochs use weights derived from the previous per-subset fitness (0.5*mAP50 + 0.5*mAP50-95).
+        epochs use weights derived from the previous per-subset fitness (``fitness_map_weights``).
         """
         if n <= 0:
             return []
@@ -570,6 +575,16 @@ class WeDetectTrainer(DetectionTrainer):
             f"(avg_mAP={avg:.4f}, lvis={'yes' if any(is_lvis) else 'no'}) → {detail}"
         )
 
+    def get_dataloader(self, dataset_path, batch_size=16, rank=0, mode="train"):
+        """Use the per-rank train batch for validation.
+
+        Base training doubles the val batch for detection. WeDetect val loss is
+        ``(batch, anchors, nc)`` and LVIS ``nc`` is about 1200, so that extra factor OOMs.
+        """
+        if mode == "val":
+            batch_size = self.batch_size // max(self.world_size, 1)
+        return super().get_dataloader(dataset_path, batch_size=batch_size, rank=rank, mode=mode)
+
     def validate(self):
         """Run validation; support multiple mixed ``val.yolo_data`` entries.
 
@@ -592,8 +607,6 @@ class WeDetectTrainer(DetectionTrainer):
                 dist.broadcast(buffer, src=0)
 
         batch_size = self.batch_size // max(self.world_size, 1)
-        if self.args.task not in {"obb", "semantic"}:
-            batch_size *= 2
 
         primary_keys = ("nc", "names", "path", "class_texts", "channels", "val")
         saved = {k: self.data.get(k) for k in primary_keys}

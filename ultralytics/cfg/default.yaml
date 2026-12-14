@@ -64,6 +64,7 @@ val_fitness_lvis_target_mult: 2.0 # (float) mixed val dynamic: LVIS target = mul
 val_fitness_dynamic_ema: 0.5 # (float) EMA for dynamic val weights; 0=off, 1=freeze after first update
 val_fitness_weight_clip_min: 0.5 # (float) min raw dynamic weight before normalization
 val_fitness_weight_clip_max: 20.0 # (float) max raw dynamic weight before normalization
+fitness_map_weights: [1, 1] # (list) WeDetect best.pt weights [mAP50, mAP50-95]; [1, 2] favors mAP50-95
 
 # Segmentation
 overlap_mask: True # (bool) merge instance masks into one mask during training (segment only)

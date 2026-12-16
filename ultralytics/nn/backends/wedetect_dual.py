@@ -187,6 +187,9 @@ class _TRTTower:
 
         self.device = device if device.type == "cuda" else torch.device("cuda:0")
         logger = trt.Logger(trt.Logger.INFO)
+        if hasattr(trt, "init_libnvinfer_plugins"):
+            # Engines built with EfficientNMS_TRT need libnvinfer_plugin registered before deserialization
+            trt.init_libnvinfer_plugins(logger, "")
         offset, _ = BaseBackend.engine_header(weight)
         with open(weight, "rb") as f, trt.Runtime(logger) as runtime:
             f.seek(offset)  # skip a JSON header when present; raw plans start at 0 for trtexec

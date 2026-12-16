@@ -754,6 +754,9 @@ def wedetect_onnx2engine(
     logger = trt.Logger(trt.Logger.INFO)
     if verbose:
         logger.min_severity = trt.Logger.Severity.VERBOSE
+    if hasattr(trt, "init_libnvinfer_plugins"):
+        # The tensorrt wheel does not auto-register libnvinfer_plugin, so EfficientNMS_TRT is missing without this
+        trt.init_libnvinfer_plugins(logger, "")
 
     builder = trt.Builder(logger)
     config = builder.create_builder_config()

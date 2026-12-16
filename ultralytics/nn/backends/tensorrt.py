@@ -47,6 +47,10 @@ class TensorRTBackend(BaseBackend):
 
         Binding = namedtuple("Binding", ("name", "dtype", "shape", "data"))
         logger = trt.Logger(trt.Logger.INFO)
+        if hasattr(trt, "init_libnvinfer_plugins"):
+            # The tensorrt wheel does not auto-register libnvinfer_plugin, so plugin engines (e.g. EfficientNMS_TRT)
+            # fail to deserialize without this
+            trt.init_libnvinfer_plugins(logger, "")
 
         # Read engine file
         offset, metadata = self.engine_header(weight)
